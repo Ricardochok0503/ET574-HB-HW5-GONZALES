@@ -3,7 +3,10 @@ PhishingVisualizerApp.py
 wxPython main window for the Phishing Websites Dataset Visualizer.
 """
 
+import os
+
 import wx
+import matplotlib.pyplot as plt
 
 from data_loader import DatasetError, PhishingDataset
 from plots import CHARTS, pretty
@@ -16,8 +19,12 @@ class PhishingVisualizerApp(wx.Frame):
         super().__init__(parent, title=title, size=(860, 600))
         self.SetMinSize((780, 560))
         self.dataset = None
+        self.last_figure = None
 
+        self._build_menu()
         self._build_layout()
+        self.CreateStatusBar()
+        self.SetStatusText("Open the Phishing Websites CSV file to begin.")
         self._set_controls_enabled(False)
 
         self.Centre()
@@ -26,6 +33,24 @@ class PhishingVisualizerApp(wx.Frame):
     # ------------------------------------------------------------------ #
     # GUI construction
     # ------------------------------------------------------------------ #
+    def _build_menu(self):
+        file_menu = wx.Menu()
+        open_item = file_menu.Append(wx.ID_OPEN, "&Open Dataset...\tCtrl+O")
+        file_menu.AppendSeparator()
+        exit_item = file_menu.Append(wx.ID_EXIT, "E&xit")
+
+        help_menu = wx.Menu()
+        about_item = help_menu.Append(wx.ID_ABOUT, "&About")
+
+        menu_bar = wx.MenuBar()
+        menu_bar.Append(file_menu, "&File")
+        menu_bar.Append(help_menu, "&Help")
+        self.SetMenuBar(menu_bar)
+
+        self.Bind(wx.EVT_MENU, self.on_open, open_item)
+        self.Bind(wx.EVT_MENU, lambda _e: self.Close(), exit_item)
+        self.Bind(wx.EVT_MENU, self.on_about, about_item)
+
     def _build_layout(self):
         panel = wx.Panel(self)
         main = wx.BoxSizer(wx.VERTICAL)
@@ -71,7 +96,11 @@ class PhishingVisualizerApp(wx.Frame):
 
         self.show_btn = wx.Button(panel, label="Show Graph")
         self.show_btn.Bind(wx.EVT_BUTTON, self.on_show_graph)
-        right.Add(self.show_btn, 0, wx.EXPAND)
+        right.Add(self.show_btn, 0, wx.EXPAND | wx.BOTTOM, 6)
+
+        self.save_btn = wx.Button(panel, label="Save Last Graph...")
+        self.save_btn.Bind(wx.EVT_BUTTON, self.on_save_graph)
+        right.Add(self.save_btn, 0, wx.EXPAND)
 
         options_box.Add(right, 1, wx.EXPAND | wx.ALL, 10)
         main.Add(options_box, 0, wx.EXPAND | wx.ALL, 15)
@@ -82,6 +111,7 @@ class PhishingVisualizerApp(wx.Frame):
         self.chart_choice.Enable(enabled)
         self.show_btn.Enable(enabled)
         self.feature_choice.Enable(enabled and self._needs_feature())
+        self.save_btn.Enable(enabled and self.last_figure is not None)
 
     def _needs_feature(self):
         name = self.chart_choice.GetStringSelection()
@@ -102,14 +132,21 @@ class PhishingVisualizerApp(wx.Frame):
             path = dlg.GetPath()
 
         try:
-            self.dataset = PhishingDataset(path)
+            with wx.BusyCursor():
+                dataset = PhishingDataset(path)
         except DatasetError as e:
             wx.MessageBox(str(e), "Invalid dataset", wx.OK | wx.ICON_ERROR)
             return
+        except Exception as e:  # unexpected problem: never crash the GUI
+            wx.MessageBox(f"Could not load file:\n{e}", "Error", wx.OK | wx.ICON_ERROR)
+            return
 
+        self.dataset = dataset
         self._show_summary()
         self._fill_features()
         self._set_controls_enabled(True)
+        self.SetStatusText(f"Loaded {os.path.basename(path)} "
+                           f"({len(dataset.df):,} websites)")
 
     def on_chart_changed(self, _evt):
         self.feature_choice.Enable(self.dataset is not None and self._needs_feature())
@@ -123,14 +160,54 @@ class PhishingVisualizerApp(wx.Frame):
         plot_function, needs_feature = CHARTS[name]
         try:
             if needs_feature:
-                feature = self.feature_names_sorted[self.feature_choice.GetSelection()]
+                index = self.feature_choice.GetSelection()
+                if index == wx.NOT_FOUND:
+                    wx.MessageBox("Please select a feature.", "No feature",
+                                  wx.OK | wx.ICON_WARNING)
+                    return
+                feature = self.feature_names_sorted[index]
                 fig = plot_function(self.dataset, feature)
             else:
                 fig = plot_function(self.dataset)
             fig.show()  # pop-up window
         except Exception as e:
+            plt.close("all")
             wx.MessageBox(f"Could not create the graph:\n{e}", "Error",
                           wx.OK | wx.ICON_ERROR)
+            return
+
+        self.last_figure = fig
+        self.save_btn.Enable(True)
+        self.SetStatusText(f"Showing: {name}")
+
+    def on_save_graph(self, _evt):
+        if self.last_figure is None:
+            return
+        with wx.FileDialog(
+            self,
+            "Save graph as PNG",
+            defaultFile="HW5.png",
+            wildcard="PNG images (*.png)|*.png",
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            path = dlg.GetPath()
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        try:
+            self.last_figure.savefig(path, dpi=120, bbox_inches="tight")
+            self.SetStatusText(f"Graph saved to {path}")
+        except Exception as e:
+            wx.MessageBox(f"Could not save the graph:\n{e}", "Error",
+                          wx.OK | wx.ICON_ERROR)
+
+    def on_about(self, _evt):
+        wx.MessageBox(
+            "Phishing Websites Dataset Visualizer\n\n"
+            "ET574 Homework 5 - NumPy, Pandas, Matplotlib and wxPython.\n"
+            "Dataset: UCI Machine Learning Repository, Phishing Websites (ID 327).",
+            "About", wx.OK | wx.ICON_INFORMATION)
 
     # ------------------------------------------------------------------ #
     # Helpers

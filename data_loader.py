@@ -11,6 +11,7 @@ import pandas as pd
 
 TARGET_COLUMN = "Result"
 LABELS = {-1: "Phishing", 1: "Legitimate"}
+VALID_VALUES = (-1, 0, 1)
 
 
 class DatasetError(Exception):
@@ -40,17 +41,25 @@ class PhishingDataset:
         except UnicodeDecodeError:
             raise DatasetError("The file is not a text CSV file.")
 
+        # Normalize header names (remove spaces around them)
+        df.columns = [str(c).strip() for c in df.columns]
+
         if TARGET_COLUMN not in df.columns:
             raise DatasetError(
                 f"Column '{TARGET_COLUMN}' not found.\n"
                 "Please select the UCI Phishing Websites CSV file."
             )
+        if df.shape[1] < 2:
+            raise DatasetError("The dataset must contain at least one feature.")
 
-        # Convert everything to numbers and remove incomplete rows
+        # Convert everything to numbers; anything invalid becomes NaN
         df = df.apply(pd.to_numeric, errors="coerce")
-        before = len(df)
-        df = df.dropna().astype(int)
-        self.dropped_rows = before - len(df)
+
+        # Keep only complete rows whose values are -1, 0 or 1
+        valid_mask = df.notna().all(axis=1) & df.isin(VALID_VALUES).all(axis=1)
+        valid_mask &= df[TARGET_COLUMN].isin(LABELS.keys())
+        self.dropped_rows = int((~valid_mask).sum())
+        df = df[valid_mask].astype(int).reset_index(drop=True)
 
         if df.empty:
             raise DatasetError("No valid rows were found in the file.")
