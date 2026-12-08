@@ -61,11 +61,19 @@ class PhishingVisualizerApp(wx.Frame):
         self.chart_choice = wx.RadioBox(
             panel, label="Chart type", choices=list(CHARTS.keys()),
             majorDimension=1, style=wx.RA_SPECIFY_COLS)
+        self.chart_choice.Bind(wx.EVT_RADIOBOX, self.on_chart_changed)
         options_box.Add(self.chart_choice, 0, wx.ALL, 5)
+
+        right = wx.BoxSizer(wx.VERTICAL)
+        right.Add(wx.StaticText(panel, label="Feature (for breakdown chart):"), 0, wx.BOTTOM, 4)
+        self.feature_choice = wx.Choice(panel, size=(260, -1))
+        right.Add(self.feature_choice, 0, wx.EXPAND | wx.BOTTOM, 15)
 
         self.show_btn = wx.Button(panel, label="Show Graph")
         self.show_btn.Bind(wx.EVT_BUTTON, self.on_show_graph)
-        options_box.Add(self.show_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 10)
+        right.Add(self.show_btn, 0, wx.EXPAND)
+
+        options_box.Add(right, 1, wx.EXPAND | wx.ALL, 10)
         main.Add(options_box, 0, wx.EXPAND | wx.ALL, 15)
 
         panel.SetSizer(main)
@@ -73,6 +81,11 @@ class PhishingVisualizerApp(wx.Frame):
     def _set_controls_enabled(self, enabled):
         self.chart_choice.Enable(enabled)
         self.show_btn.Enable(enabled)
+        self.feature_choice.Enable(enabled and self._needs_feature())
+
+    def _needs_feature(self):
+        name = self.chart_choice.GetStringSelection()
+        return CHARTS[name][1]
 
     # ------------------------------------------------------------------ #
     # Event handlers
@@ -95,7 +108,11 @@ class PhishingVisualizerApp(wx.Frame):
             return
 
         self._show_summary()
+        self._fill_features()
         self._set_controls_enabled(True)
+
+    def on_chart_changed(self, _evt):
+        self.feature_choice.Enable(self.dataset is not None and self._needs_feature())
 
     def on_show_graph(self, _evt):
         if self.dataset is None:
@@ -103,9 +120,13 @@ class PhishingVisualizerApp(wx.Frame):
             return
 
         name = self.chart_choice.GetStringSelection()
-        plot_function, _needs_feature = CHARTS[name]
+        plot_function, needs_feature = CHARTS[name]
         try:
-            fig = plot_function(self.dataset)
+            if needs_feature:
+                feature = self.feature_names_sorted[self.feature_choice.GetSelection()]
+                fig = plot_function(self.dataset, feature)
+            else:
+                fig = plot_function(self.dataset)
             fig.show()  # pop-up window
         except Exception as e:
             wx.MessageBox(f"Could not create the graph:\n{e}", "Error",
@@ -128,3 +149,9 @@ class PhishingVisualizerApp(wx.Frame):
         ]
         lines += [f"   {pretty(n)}: {v:+.3f}" for n, v in top.items()]
         self.summary_text.SetValue("\n".join(lines))
+
+    def _fill_features(self):
+        # Most informative features first
+        self.feature_names_sorted = list(self.dataset.feature_correlations().index)
+        self.feature_choice.SetItems([pretty(n) for n in self.feature_names_sorted])
+        self.feature_choice.SetSelection(0)

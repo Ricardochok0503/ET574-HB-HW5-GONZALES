@@ -15,6 +15,7 @@ import numpy as np  # noqa: E402
 
 PHISHING_COLOR = "#d62728"
 LEGIT_COLOR = "#2ca02c"
+VALUE_NAMES = {-1: "-1 (suspicious)", 0: "0 (neutral)", 1: "1 (legitimate)"}
 
 
 def pretty(name):
@@ -64,8 +65,58 @@ def plot_top_correlations(dataset, top_n=10):
     return fig
 
 
+def plot_feature_breakdown(dataset, feature):
+    table = dataset.phishing_rate_by_value(feature)
+    labels = [VALUE_NAMES.get(v, str(v)) for v in table.index]
+    phishing = table["phishing_pct"].to_numpy()
+    legit = 100.0 - phishing
+
+    fig, ax = plt.subplots(figsize=(7.5, 5))
+    fig.canvas.manager.set_window_title(f"Feature Breakdown - {feature}")
+    x = np.arange(len(labels))
+    width = 0.38
+    ax.bar(x - width / 2, phishing, width, label="Phishing", color=PHISHING_COLOR, alpha=0.85)
+    ax.bar(x + width / 2, legit, width, label="Legitimate", color=LEGIT_COLOR, alpha=0.85)
+    for i, n in enumerate(table["count"]):
+        ax.text(x[i], 102, f"n = {n:,}", ha="center", fontsize=9)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.set_ylim(0, 125)
+    ax.set_ylabel("Percentage of websites (%)")
+    ax.set_xlabel("Feature value")
+    ax.set_title(f"Phishing vs Legitimate by '{pretty(feature)}'")
+    ax.legend(loc="upper center", ncol=2, frameon=False)
+    ax.grid(axis="y", linestyle="--", alpha=0.3)
+    fig.tight_layout()
+    return fig
+
+
+def plot_correlation_heatmap(dataset, top_n=10):
+    features = dataset.top_features(top_n)
+    matrix = dataset.correlation_matrix(features)
+    names = [pretty(f) for f in features]
+
+    fig, ax = plt.subplots(figsize=(9, 7.5))
+    fig.canvas.manager.set_window_title("Correlation Heatmap")
+    image = ax.imshow(matrix, cmap="coolwarm", vmin=-1, vmax=1)
+    ax.set_xticks(range(len(names)))
+    ax.set_yticks(range(len(names)))
+    ax.set_xticklabels(names, rotation=45, ha="right", fontsize=9)
+    ax.set_yticklabels(names, fontsize=9)
+    for i in range(len(names)):
+        for j in range(len(names)):
+            ax.text(j, i, f"{matrix[i, j]:.2f}", ha="center", va="center", fontsize=7,
+                    color="white" if abs(matrix[i, j]) > 0.6 else "black")
+    fig.colorbar(image, ax=ax, label="Pearson correlation")
+    ax.set_title(f"Correlation Between the Top {top_n} Features")
+    fig.tight_layout()
+    return fig
+
+
 # Chart name shown in the GUI -> (function, needs a feature?)
 CHARTS = {
     "Class distribution (bar)": (plot_class_distribution, False),
     "Top correlated features (bar)": (plot_top_correlations, False),
+    "Feature breakdown (grouped bar)": (plot_feature_breakdown, True),
+    "Correlation heatmap": (plot_correlation_heatmap, False),
 }
