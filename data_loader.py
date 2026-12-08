@@ -2,9 +2,11 @@
 data_loader.py
 Loading and processing of the UCI Phishing Websites dataset.
 
-Uses Pandas to read and clean the CSV file.
+Uses Pandas to read/clean the CSV file and NumPy to compute statistics
+(correlations, phishing rates) that are later plotted with Matplotlib.
 """
 
+import numpy as np
 import pandas as pd
 
 TARGET_COLUMN = "Result"
@@ -79,3 +81,52 @@ class PhishingDataset:
             "phishing_pct": 100.0 * counts["Phishing"] / total,
             "dropped_rows": self.dropped_rows,
         }
+
+    # ------------------------------------------------------------------ #
+    # NumPy statistics
+    # ------------------------------------------------------------------ #
+    def feature_correlations(self):
+        """
+        Pearson correlation between every feature and the Result column,
+        computed with NumPy and sorted by absolute strength.
+        Positive -> feature value 1 is associated with legitimate sites.
+        """
+        y = self.df[TARGET_COLUMN].to_numpy(dtype=float)
+        corr = {}
+        for name in self.feature_names:
+            x = self.df[name].to_numpy(dtype=float)
+            # A constant column has no correlation (avoid division by zero)
+            if np.std(x) == 0 or np.std(y) == 0:
+                corr[name] = 0.0
+            else:
+                corr[name] = float(np.corrcoef(x, y)[0, 1])
+        series = pd.Series(corr)
+        return series.reindex(series.abs().sort_values(ascending=False).index)
+
+    def top_features(self, n=10):
+        return list(self.feature_correlations().index[:n])
+
+    def phishing_rate_by_value(self, feature):
+        """For each value of a feature: number of sites and % that are phishing."""
+        if feature not in self.feature_names:
+            raise DatasetError(f"Unknown feature: {feature}")
+        values = self.df[feature].to_numpy()
+        is_phishing = self.df[TARGET_COLUMN].to_numpy() == -1
+        rows = []
+        for v in np.unique(values):
+            mask = values == v
+            rows.append(
+                {
+                    "value": int(v),
+                    "count": int(mask.sum()),
+                    "phishing_pct": float(np.mean(is_phishing[mask]) * 100.0),
+                }
+            )
+        return pd.DataFrame(rows).set_index("value")
+
+    def correlation_matrix(self, features):
+        """Correlation matrix (NumPy) between the given features."""
+        data = self.df[features].to_numpy(dtype=float)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            matrix = np.corrcoef(data, rowvar=False)
+        return np.nan_to_num(matrix)
